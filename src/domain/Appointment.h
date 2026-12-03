@@ -24,9 +24,6 @@ public:
     int getDoctorId() const;
     const DateTime& getDateTime() const;
 
-    void setPatientId(int patientId);
-    void setDoctorId(int doctorId);
-    void setDateTime(const DateTime& dateTime);
 
     friend std::ostream& operator<<(std::ostream& out,
                                     const Appointment& appointment);

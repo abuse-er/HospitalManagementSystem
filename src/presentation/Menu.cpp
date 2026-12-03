@@ -161,31 +161,6 @@ int readPositiveId(const std::string& prompt) {
     return id;
 }
 
-void printPatient(const Patient& patient) {
-    patient.displayInfo();
-    std::cout << '\n';
-}
-
-void printDoctor(const Doctor& doctor) {
-    doctor.displayInfo();
-    std::cout << '\n';
-}
-
-void printAppointment(const ClinicSystem& system,
-                      const Appointment& appointment) {
-    const Patient* patient = system.findPatientById(appointment.getPatientId());
-    const Doctor* doctor = system.findDoctorById(appointment.getDoctorId());
-
-    std::cout << "Приём №" << appointment.getId() << '\n'
-              << "Дата и время: "
-              << appointment.getDateTime().toDateTimeString() << '\n'
-              << "Пациент: "
-              << (patient != nullptr ? patient->getFullName() : "не найден") << '\n'
-              << "Врач: "
-              << (doctor != nullptr ? doctor->getFullName() : "не найден") << '\n'
-              << "------------------------------\n";
-}
-
 const char* roleToString(Role role) {
     switch (role) {
         case Role::Administrator:
@@ -345,7 +320,7 @@ void Menu::patientMenu(const User& user) {
                                   request.getStatus() == RequestStatus::Approved ? "подтверждена" : "отклонена") << '\n';
                 }
                 const auto appointments = system.getAppointmentsByPatient(user.getPatientId());
-                for (const Appointment& appointment : appointments) printAppointment(system, appointment);
+                for (const Appointment& appointment : appointments) system.printAppointment(std::cout, appointment);
             } else if (choice == 3) {
                 accountMenu();
             } else {
@@ -398,7 +373,7 @@ void Menu::doctorMenu(const User& user) {
             }
 
             for (const Appointment& appointment : appointments) {
-                printAppointment(system, appointment);
+                system.printAppointment(std::cout, appointment);
             }
         }
         else if (choice == 2) {
@@ -415,7 +390,8 @@ void Menu::doctorMenu(const User& user) {
 
                 const Patient* patient = system.findPatientById(patientId);
                 if (patient != nullptr) {
-                    printPatient(*patient);
+                    patient->displayInfo();
+                    std::cout << '\n';
                     shownPatientIds.push_back(patientId);
                 }
             }
@@ -471,7 +447,7 @@ void Menu::patientsMenu() {
                         break;
                     }
                     for (const Patient& patient : patients) {
-                        printPatient(patient);
+                        patient.displayInfo(); std::cout << '\n';
                     }
                     break;
                 }
@@ -497,7 +473,7 @@ void Menu::patientsMenu() {
                         std::cout << "Пациенты не найдены.\n";
                     }
                     for (const Patient& patient : found) {
-                        printPatient(patient);
+                        patient.displayInfo(); std::cout << '\n';
                     }
                     break;
                 }
@@ -579,7 +555,8 @@ void Menu::doctorsMenu(bool allowChanges) {
                         break;
                     }
                     for (const Doctor& doctor : doctors) {
-                        printDoctor(doctor);
+                        doctor.displayInfo();
+                        std::cout << '\n';
                     }
                     break;
                 }
@@ -590,7 +567,8 @@ void Menu::doctorsMenu(bool allowChanges) {
                         std::cout << "Врачи не найдены.\n";
                     }
                     for (const Doctor& doctor : found) {
-                        printDoctor(doctor);
+                        doctor.displayInfo();
+                        std::cout << '\n';
                     }
                     break;
                 }
@@ -602,7 +580,8 @@ void Menu::doctorsMenu(bool allowChanges) {
                     const std::string specialization = readLine("Специализация (пусто — все работающие): ");
                     const auto found = system.getActiveDoctorsBySpecialization(specialization);
                     if (found.empty()) std::cout << "Врачи по фильтру не найдены.\n";
-                    for (const Doctor& doctor : found) printDoctor(doctor);
+                    for (const Doctor& doctor : found) doctor.displayInfo();
+                        std::cout << '\n';
                     break;
                 }
                 case 4: {
@@ -721,7 +700,7 @@ void Menu::appointmentsMenu(const User& user, bool allowChanges) {
                         break;
                     }
                     for (const Appointment& appointment : appointments) {
-                        printAppointment(system, appointment);
+                        system.printAppointment(std::cout, appointment);
                     }
                     break;
                 }
@@ -781,7 +760,7 @@ void Menu::appointmentsMenu(const User& user, bool allowChanges) {
                         std::cout << "На указанную дату записей нет.\n";
                     }
                     for (const Appointment& appointment : found) {
-                        printAppointment(system, appointment);
+                        system.printAppointment(std::cout, appointment);
                     }
                     break;
                 }

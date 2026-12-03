@@ -44,27 +44,6 @@ const DateTime& Appointment::getDateTime() const {
     return dateTime;
 }
 
-void Appointment::setPatientId(int patientId) {
-    if (patientId <= 0) {
-        throw std::invalid_argument("ID пациента должен быть положительным");
-    }
-    this->patientId = patientId;
-}
-
-void Appointment::setDoctorId(int doctorId) {
-    if (doctorId <= 0) {
-        throw std::invalid_argument("ID врача должен быть положительным");
-    }
-    this->doctorId = doctorId;
-}
-
-void Appointment::setDateTime(const DateTime& dateTime) {
-    if (!dateTime.isValid()) {
-        throw std::invalid_argument("Некорректная дата и время приёма");
-    }
-    this->dateTime = dateTime;
-}
-
 std::ostream& operator<<(std::ostream& out,
                          const Appointment& appointment) {
     out << appointment.id << ' '

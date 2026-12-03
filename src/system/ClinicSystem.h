@@ -6,6 +6,7 @@
 #include "../domain/AppointmentRequest.h"
 #include "../enums/Role.h"
 
+#include <iosfwd>
 #include <string>
 #include <vector>
 
@@ -76,13 +77,8 @@ public:
     // Загрузка и сохранение
     void loadData();
     void saveData() const;
-    bool hasPendingAppointmentRequests() const;
-
-    const std::string& getDataDirectory() const;
-
     // Авторизация
     bool hasUsers() const;
-    bool hasAdministrator() const;
     bool isLoginAvailable(const std::string& login) const;
     bool isPatientIdAvailable(int patientId) const;
 
@@ -98,9 +94,6 @@ public:
         const std::string& password
     );
 
-    const User* getAuthenticatedUser() const;
-
-    bool isAuthenticated() const;
     void logout();
 
     // Управление учётными записями
@@ -132,11 +125,6 @@ public:
     const std::vector<Doctor>& getDoctors() const;
     const std::vector<User>& getUsers() const;
     const std::vector<Appointment>& getAppointments() const;
-
-    std::vector<Patient> getPatientsForCurrentUser() const;
-    std::vector<Appointment> getAppointmentsForCurrentUser() const;
-
-    const Doctor* getCurrentDoctor() const;
 
     // Пациенты
     void addPatient(const Patient& patient);
@@ -188,6 +176,9 @@ public:
     void deleteAppointment(int id);
 
     const Appointment* findAppointmentById(int id) const;
+
+    void printAppointment(std::ostream& output,
+                          const Appointment& appointment) const;
 
     std::vector<Appointment> getAppointmentsByDoctor(
         int doctorId

@@ -1,14 +1,11 @@
 #include "ClinicSystem.h"
+#include "ClinicReport.h"
+#include "../security/PasswordHasher.h"
 
 #include "../exceptions/AppException.h"
 #include "../storage/FileStorage.h"
 
 #include <algorithm>
-#include <cstdint>
-#ifdef _WIN32
-#include <windows.h>
-#include <bcrypt.h>
-#endif
 #include <vector>
 #include <cctype>
 #include <filesystem>
@@ -19,6 +16,8 @@
 #include <tuple>
 #include <utility>
 #include <iterator>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace clinic {
 namespace {
@@ -37,6 +36,31 @@ std::string normalizeCase(const std::string& value) {
         }
     }
     return result;
+}
+
+template <typename Collection, typename Predicate>
+auto filterItems(const Collection& items, Predicate predicate)
+    -> std::vector<typename Collection::value_type> {
+    std::vector<typename Collection::value_type> result;
+    for (const auto& item : items) {
+        if (predicate(item)) result.push_back(item);
+    }
+    return result;
+}
+
+template <typename Collection, typename NameGetter>
+auto searchByName(const Collection& items, const std::string& query, NameGetter getName)
+    -> std::vector<typename Collection::value_type> {
+    if (query.empty()) return {};
+    const std::string normalizedQuery = normalizeCase(query);
+    return filterItems(items, [&normalizedQuery, &getName](const auto& item) {
+        return normalizeCase(getName(item)).find(normalizedQuery) != std::string::npos;
+    });
+}
+
+template <typename Collection, typename Comparator>
+void sortItems(Collection& items, Comparator comparator) {
+    std::sort(items.begin(), items.end(), comparator);
 }
 
 // ============================================================
@@ -73,100 +97,6 @@ bool isDateBetween(
 ) {
     return compareDates(value, from) >= 0 &&
            compareDates(value, to) <= 0;
-}
-
-
-// ============================================================
-// ХЕШИРОВАНИЕ ПАРОЛЕЙ
-// ============================================================
-
-// Хранение паролей: PBKDF2-HMAC-SHA-256 с индивидуальной случайной солью.
-constexpr std::uint32_t PASSWORD_KDF_ITERATIONS = 200000;
-
-std::string toHex(const UCHAR* bytes, std::size_t length) {
-    std::ostringstream result;
-    result << std::hex << std::setfill('0');
-    for (std::size_t i = 0; i < length; ++i)
-        result << std::setw(2) << static_cast<unsigned int>(bytes[i]);
-    return result.str();
-}
-
-bool fromHex(const std::string& text, std::vector<UCHAR>& bytes) {
-    if (text.empty() || text.size() % 2 != 0) return false;
-    bytes.clear(); bytes.reserve(text.size() / 2);
-    for (std::size_t i = 0; i < text.size(); i += 2) {
-        unsigned int value = 0;
-        std::istringstream input(text.substr(i, 2));
-        if (!(input >> std::hex >> value) || value > 255) return false;
-        bytes.push_back(static_cast<UCHAR>(value));
-    }
-    return true;
-}
-
-bool derivePasswordKey(const std::string& password, const std::vector<UCHAR>& salt,
-                       ULONG iterations, std::vector<UCHAR>& key) {
-#ifdef _WIN32
-    BCRYPT_ALG_HANDLE algorithm = nullptr;
-    const NTSTATUS openStatus = BCryptOpenAlgorithmProvider(
-        &algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG);
-    if (openStatus < 0) return false;
-    key.assign(32, 0);
-    const NTSTATUS status = BCryptDeriveKeyPBKDF2(
-        algorithm, reinterpret_cast<PUCHAR>(const_cast<char*>(password.data())),
-        static_cast<ULONG>(password.size()), const_cast<PUCHAR>(salt.data()),
-        static_cast<ULONG>(salt.size()), iterations, key.data(),
-        static_cast<ULONG>(key.size()), 0);
-    BCryptCloseAlgorithmProvider(algorithm, 0);
-    return status >= 0;
-#else
-    (void)password; (void)salt; (void)iterations; (void)key;
-    return false;
-#endif
-}
-
-std::string hashPassword(const std::string& password) {
-    if (password.empty()) throw ValidationException("Пароль не может быть пустым");
-#ifdef _WIN32
-    std::vector<UCHAR> salt(16), key;
-    if (BCryptGenRandom(nullptr, salt.data(), static_cast<ULONG>(salt.size()),
-                        BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0 ||
-        !derivePasswordKey(password, salt, PASSWORD_KDF_ITERATIONS, key))
-        throw StorageException("Не удалось безопасно обработать пароль");
-    return "pbkdf2_sha256$" + std::to_string(PASSWORD_KDF_ITERATIONS) +
-           "$" + toHex(salt.data(), salt.size()) + "$" + toHex(key.data(), key.size());
-#else
-    throw StorageException("Хеширование паролей в этой ОС не настроено");
-#endif
-}
-
-bool verifyPassword(const std::string& password, const std::string& storedHash) {
-    if (password.empty()) return false;
-    if (storedHash.rfind("fnv1a64$", 0) == 0) {
-        // Поддержка старого формата только для миграции при успешном входе.
-        constexpr std::uint64_t OFFSET_BASIS = 14695981039346656037ULL;
-        constexpr std::uint64_t FNV_PRIME = 1099511628211ULL;
-        std::uint64_t hash = OFFSET_BASIS;
-        for (unsigned char symbol : password) { hash ^= symbol; hash *= FNV_PRIME; }
-        std::ostringstream legacy;
-        legacy << "fnv1a64$" << std::hex << std::setfill('0') << std::setw(16) << hash;
-        return legacy.str() == storedHash;
-    }
-    const std::string prefix = "pbkdf2_sha256$";
-    if (storedHash.rfind(prefix, 0) != 0) return false;
-    const std::size_t first = storedHash.find('$', prefix.size());
-    const std::size_t second = first == std::string::npos ? first : storedHash.find('$', first + 1);
-    if (first == std::string::npos || second == std::string::npos) return false;
-    ULONG iterations = 0;
-    try { iterations = static_cast<ULONG>(std::stoul(storedHash.substr(prefix.size(), first - prefix.size()))); }
-    catch (...) { return false; }
-    if (iterations < 10000 || iterations > 2000000) return false;
-    std::vector<UCHAR> salt, expected, actual;
-    if (!fromHex(storedHash.substr(first + 1, second - first - 1), salt) ||
-        !fromHex(storedHash.substr(second + 1), expected) || expected.size() != 32 ||
-        !derivePasswordKey(password, salt, iterations, actual)) return false;
-    unsigned char difference = 0;
-    for (std::size_t i = 0; i < expected.size(); ++i) difference |= expected[i] ^ actual[i];
-    return difference == 0;
 }
 
 
@@ -439,11 +369,6 @@ ClinicSystem::ClinicSystem(const std::string& dataDirectory)
 }
 
 
-const std::string& ClinicSystem::getDataDirectory() const {
-    return dataDirectory;
-}
-
-
 // ============================================================
 // ВНУТРЕННИЙ ПОИСК
 // ============================================================
@@ -451,15 +376,12 @@ const std::string& ClinicSystem::getDataDirectory() const {
 const User* ClinicSystem::findUserByLoginUnchecked(
     const std::string& login
 ) const {
-    const auto normalize = [](const std::string& value) {
-        return normalizeCase(value);
-    };
-    const std::string normalizedLogin = normalize(login);
+    const std::string normalizedLogin = normalizeCase(login);
     const auto it = std::find_if(
         users.begin(),
         users.end(),
-        [&normalize, &normalizedLogin](const User& user) {
-            return normalize(user.getLogin()) == normalizedLogin;
+        [&normalizedLogin](const User& user) {
+            return normalizeCase(user.getLogin()) == normalizedLogin;
         }
     );
 
@@ -656,12 +578,6 @@ void ClinicSystem::saveAppointmentRequests() const {
 void ClinicSystem::saveData() const {
     savePatients(); saveDoctors(); saveUsers(); saveAppointments(); saveAppointmentRequests();
 }
-
-bool ClinicSystem::hasPendingAppointmentRequests() const {
-    return std::any_of(appointmentRequests.begin(), appointmentRequests.end(),
-        [](const AppointmentRequest& request) { return request.getStatus() == RequestStatus::Pending; });
-}
-
 
 // ============================================================
 // ЗАГРУЗКА ДАННЫХ
@@ -886,17 +802,6 @@ bool ClinicSystem::isPatientIdAvailable(int patientId) const {
     return patientId > 0 && findPatientByIdUnchecked(patientId) == nullptr;
 }
 
-bool ClinicSystem::hasAdministrator() const {
-    return std::any_of(
-        users.begin(),
-        users.end(),
-        [](const User& user) {
-            return user.getRole() == Role::Administrator;
-        }
-    );
-}
-
-
 // Первоначальное создание администратора.
 void ClinicSystem::createInitialAdministrator(
     const std::string& login,
@@ -916,7 +821,7 @@ void ClinicSystem::createInitialAdministrator(
 
     User administrator(
         login,
-        hashPassword(password),
+        PasswordHasher::hash(password),
         Role::Administrator,
         0
     );
@@ -942,7 +847,7 @@ void ClinicSystem::registerPatientAccount(const std::string& login,
     if (patient.getId() <= 0 || !patient.getBirthDate().isValid()) throw ValidationException("Некорректные данные пациента");
     if (findPatientByIdUnchecked(patient.getId())) throw ConflictException("Пациент с таким ID уже существует");
 
-    User user(login, hashPassword(password), Role::Patient, 0, patient.getId());
+    User user(login, PasswordHasher::hash(password), Role::Patient, 0, patient.getId());
     patients.push_back(patient);
     try {
         savePatients();
@@ -971,7 +876,7 @@ const User* ClinicSystem::authenticate(
     const User* user = findUserByLoginUnchecked(login);
 
     if (user == nullptr ||
-        !verifyPassword(password, user->getPasswordHash())) {
+        !PasswordHasher::verify(password, user->getPasswordHash())) {
         return nullptr;
     }
 
@@ -993,25 +898,11 @@ const User* ClinicSystem::authenticate(
         });
         if (it != users.end()) {
             const std::string legacyHash = it->getPasswordHash();
-            it->setPasswordHash(hashPassword(password));
+            it->setPasswordHash(PasswordHasher::hash(password));
             try { saveUsers(); } catch (...) { it->setPasswordHash(legacyHash); throw; }
         }
     }
     return findUserByLoginUnchecked(authenticatedLogin);
-}
-
-
-const User* ClinicSystem::getAuthenticatedUser() const {
-    if (authenticatedLogin.empty()) {
-        return nullptr;
-    }
-
-    return findUserByLoginUnchecked(authenticatedLogin);
-}
-
-
-bool ClinicSystem::isAuthenticated() const {
-    return getAuthenticatedUser() != nullptr;
 }
 
 
@@ -1094,7 +985,7 @@ void ClinicSystem::registerUser(
 
     User user(
         login,
-        hashPassword(password),
+        PasswordHasher::hash(password),
         role,
         doctorId
     );
@@ -1122,7 +1013,7 @@ void ClinicSystem::addUser(const User& user) {
 void ClinicSystem::deleteUser(const std::string& login) {
     requireAdministrator();
 
-    if (login == authenticatedLogin) {
+    if (normalizeCase(login) == normalizeCase(authenticatedLogin)) {
         throw ConflictException(
             "Нельзя удалить текущую учётную запись"
         );
@@ -1132,7 +1023,7 @@ void ClinicSystem::deleteUser(const std::string& login) {
         users.begin(),
         users.end(),
         [&login](const User& user) {
-            return user.getLogin() == login;
+            return normalizeCase(user.getLogin()) == normalizeCase(login);
         }
     );
 
@@ -1195,7 +1086,7 @@ void ClinicSystem::changeOwnPassword(
 ) {
     const User& currentUser = requireAuthenticatedUser();
 
-    if (!verifyPassword(
+    if (!PasswordHasher::verify(
             currentPassword,
             currentUser.getPasswordHash())) {
         throw AccessDeniedException(
@@ -1225,7 +1116,7 @@ void ClinicSystem::changeOwnPassword(
 
     const std::string previousHash = it->getPasswordHash();
 
-    it->setPasswordHash(hashPassword(newPassword));
+    it->setPasswordHash(PasswordHasher::hash(newPassword));
 
     try {
         saveUsers();
@@ -1253,7 +1144,7 @@ void ClinicSystem::resetUserPassword(
         users.begin(),
         users.end(),
         [&login](const User& user) {
-            return user.getLogin() == login;
+            return normalizeCase(user.getLogin()) == normalizeCase(login);
         }
     );
 
@@ -1265,7 +1156,7 @@ void ClinicSystem::resetUserPassword(
 
     const std::string previousHash = it->getPasswordHash();
 
-    it->setPasswordHash(hashPassword(newPassword));
+    it->setPasswordHash(PasswordHasher::hash(newPassword));
 
     try {
         saveUsers();
@@ -1302,72 +1193,6 @@ const std::vector<User>& ClinicSystem::getUsers() const {
 const std::vector<Appointment>& ClinicSystem::getAppointments() const {
     requireStaff();
     return appointments;
-}
-
-
-// Пациенты, доступные текущему пользователю.
-std::vector<Patient> ClinicSystem::getPatientsForCurrentUser() const {
-    const User& user = requireAuthenticatedUser();
-
-    if (user.getRole() != Role::Doctor) {
-        return patients;
-    }
-
-    std::vector<Patient> result;
-
-    for (const Appointment& appointment : appointments) {
-        if (appointment.getDoctorId() != user.getDoctorId()) {
-            continue;
-        }
-
-        const Patient* patient =
-            findPatientByIdUnchecked(appointment.getPatientId());
-
-        if (patient == nullptr) {
-            continue;
-        }
-
-        const bool alreadyAdded = std::any_of(
-            result.begin(),
-            result.end(),
-            [patient](const Patient& item) {
-                return item.getId() == patient->getId();
-            }
-        );
-
-        if (!alreadyAdded) {
-            result.push_back(*patient);
-        }
-    }
-
-    return result;
-}
-
-
-// Приёмы, доступные текущему пользователю.
-std::vector<Appointment>
-ClinicSystem::getAppointmentsForCurrentUser() const {
-    const User& user = requireAuthenticatedUser();
-
-    if (user.getRole() != Role::Doctor) {
-        return appointments;
-    }
-
-    return getAppointmentsByDoctor(user.getDoctorId());
-}
-
-
-// Карточка текущего врача.
-const Doctor* ClinicSystem::getCurrentDoctor() const {
-    const User& user = requireAuthenticatedUser();
-
-    if (user.getRole() != Role::Doctor) {
-        throw AccessDeniedException(
-            "Текущий пользователь не является врачом"
-        );
-    }
-
-    return findDoctorByIdUnchecked(user.getDoctorId());
 }
 
 
@@ -1488,12 +1313,12 @@ void ClinicSystem::deletePatient(int id) {
         throw ConflictException("Сначала удалите учётную запись пациента");
     }
 
-    const bool hasPendingRequests = std::any_of(appointmentRequests.begin(), appointmentRequests.end(),
+    const bool hasRequests = std::any_of(appointmentRequests.begin(), appointmentRequests.end(),
         [id](const AppointmentRequest& request) {
-            return request.getPatientId() == id && request.getStatus() == RequestStatus::Pending;
+            return request.getPatientId() == id;
         });
-    if (hasPendingRequests) {
-        throw ConflictException("Нельзя удалить пациента с ожидающими заявками");
+    if (hasRequests) {
+        throw ConflictException("Нельзя удалить пациента со связанными заявками");
     }
 
     const std::size_t position =
@@ -1550,13 +1375,9 @@ std::vector<Patient> ClinicSystem::searchPatientsByName(
                 : std::vector<Patient>{})
             : patients;
 
-    for (const Patient& patient : available) {
-        if (normalizeCase(patient.getFullName()).find(normalizeCase(query)) != std::string::npos) {
-            result.push_back(patient);
-        }
-    }
-
-    return result;
+    return searchByName(available, query, [](const Patient& patient) -> const std::string& {
+        return patient.getFullName();
+    });
 }
 
 
@@ -1565,16 +1386,12 @@ void ClinicSystem::sortPatientsByName() {
 
     std::vector<Patient> previous = patients;
 
-    std::sort(
-        patients.begin(),
-        patients.end(),
-        [](const Patient& left, const Patient& right) {
-            const std::string leftName = normalizeCase(left.getFullName());
-            const std::string rightName = normalizeCase(right.getFullName());
-            if (leftName == rightName) return left.getId() < right.getId();
-            return leftName < rightName;
-        }
-    );
+    sortItems(patients, [](const Patient& left, const Patient& right) {
+        const std::string leftName = normalizeCase(left.getFullName());
+        const std::string rightName = normalizeCase(right.getFullName());
+        if (leftName == rightName) return left.getId() < right.getId();
+        return leftName < rightName;
+    });
 
     try {
         savePatients();
@@ -1699,6 +1516,19 @@ void ClinicSystem::deleteDoctor(int id) {
         );
     }
 
+    const bool hasRequests = std::any_of(
+        appointmentRequests.begin(),
+        appointmentRequests.end(),
+        [id](const AppointmentRequest& request) {
+            return request.getDoctorId() == id;
+        }
+    );
+    if (hasRequests) {
+        throw ConflictException(
+            "Нельзя удалить врача со связанными заявками"
+        );
+    }
+
     const bool hasAccount = std::any_of(
         users.begin(),
         users.end(),
@@ -1761,23 +1591,12 @@ std::vector<Doctor> ClinicSystem::searchDoctorsByName(
         return result;
     }
 
-    for (const Doctor& doctor : doctors) {
-        if (normalizeCase(doctor.getFullName()).find(normalizeCase(query)) != std::string::npos) {
-            result.push_back(doctor);
-        }
-    }
-
-    return result;
+    return searchByName(doctors, query, [](const Doctor& doctor) -> const std::string& {
+        return doctor.getFullName();
+    });
 }
 
 
-std::vector<Doctor> ClinicSystem::getActiveDoctors() const {
-    requireStaff();
-    std::vector<Doctor> result;
-    for (const Doctor& doctor : doctors)
-        if (doctor.getEmploymentStatus()) result.push_back(doctor);
-    return result;
-}
 
 std::vector<Doctor> ClinicSystem::getActiveDoctorsBySpecialization(const std::string& specialization) const {
     requireStaff();
@@ -1797,16 +1616,12 @@ void ClinicSystem::sortDoctorsByName() {
 
     std::vector<Doctor> previous = doctors;
 
-    std::sort(
-        doctors.begin(),
-        doctors.end(),
-        [](const Doctor& left, const Doctor& right) {
-            const std::string leftName = normalizeCase(left.getFullName());
-            const std::string rightName = normalizeCase(right.getFullName());
-            if (leftName == rightName) return left.getId() < right.getId();
-            return leftName < rightName;
-        }
-    );
+    sortItems(doctors, [](const Doctor& left, const Doctor& right) {
+        const std::string leftName = normalizeCase(left.getFullName());
+        const std::string rightName = normalizeCase(right.getFullName());
+        if (leftName == rightName) return left.getId() < right.getId();
+        return leftName < rightName;
+    });
 
     try {
         saveDoctors();
@@ -1974,7 +1789,7 @@ void ClinicSystem::approveAppointmentRequest(int requestId, int appointmentId) {
         saveAppointmentRequests();
     } catch (...) {
         it->setStatus(RequestStatus::Pending);
-        appointments.resize(oldCount);
+        appointments.erase(appointments.begin() + static_cast<std::ptrdiff_t>(oldCount), appointments.end());
         try { saveAppointments(); } catch (...) {}
         throw;
     }
@@ -2109,6 +1924,25 @@ const Appointment* ClinicSystem::findAppointmentById(int id) const {
 }
 
 
+void ClinicSystem::printAppointment(std::ostream& output,
+                                    const Appointment& appointment) const {
+    const Appointment* storedAppointment = findAppointmentByIdUnchecked(appointment.getId());
+    if (storedAppointment == nullptr) {
+        throw NotFoundException("Приём не найден");
+    }
+    requireAppointmentAccess(*storedAppointment);
+
+    const Patient* patient = findPatientByIdUnchecked(storedAppointment->getPatientId());
+    const Doctor* doctor = findDoctorByIdUnchecked(storedAppointment->getDoctorId());
+
+    output << "Приём №" << storedAppointment->getId() << '\n'
+           << "Дата и время: " << storedAppointment->getDateTime().toDateTimeString() << '\n'
+           << "Пациент: " << (patient != nullptr ? patient->getFullName() : "не найден") << '\n'
+           << "Врач: " << (doctor != nullptr ? doctor->getFullName() : "не найден") << '\n'
+           << "------------------------------\n";
+}
+
+
 std::vector<Appointment> ClinicSystem::getAppointmentsByDoctor(
     int doctorId
 ) const {
@@ -2187,139 +2021,23 @@ void ClinicSystem::sortAppointmentsByDateTime() {
 
 std::string ClinicSystem::createPatientReport() const {
     requireStaff();
-
-    std::ostringstream report;
-
-    report << "ОТЧЁТ ПО ПАЦИЕНТАМ\n";
-    report << "Всего пациентов: " << patients.size() << "\n\n";
-
-    for (const Patient& patient : patients) {
-        report << "ID: " << patient.getId() << '\n'
-               << "ФИО: " << patient.getFullName() << '\n'
-               << "Дата рождения: "
-               << patient.getBirthDate().toDateString() << '\n'
-               << "Телефон: " << patient.getPhone() << '\n'
-               << "Адрес: " << patient.getAddress()
-               << "\n\n";
-    }
-
-    return report.str();
+    return ClinicReport::patients(patients);
 }
-
 
 std::string ClinicSystem::createDoctorReport() const {
     requireStaff();
-
-    std::ostringstream report;
-
-    report << "ОТЧЁТ ПО ВРАЧАМ\n";
-    report << "Всего врачей: " << doctors.size() << "\n\n";
-
-    for (const Doctor& doctor : doctors) {
-        report << "ID: " << doctor.getId() << '\n'
-               << "ФИО: " << doctor.getFullName() << '\n'
-               << "Телефон: " << doctor.getPhone() << '\n'
-               << "Статус: "
-               << (doctor.getEmploymentStatus()
-                   ? "работает" : "не работает") << '\n'
-               << "Квалификация: " << doctor.getQualification() << '\n'
-               << "Специализация: " << doctor.getSpecialization()
-               << "\n\n";
-    }
-
-    return report.str();
+    return ClinicReport::doctors(doctors);
 }
 
-
-std::string ClinicSystem::createAppointmentReport(
-    const DateTime& date
-) const {
+std::string ClinicSystem::createAppointmentReport(const DateTime& date) const {
     requireStaff();
-
-    std::ostringstream report;
-
-    const auto dailyAppointments = getAppointmentsByDate(date);
-
-    report << "ОТЧЁТ ПО ПРИЁМАМ ЗА "
-           << date.toDateString() << '\n';
-
-    report << "Количество приёмов: "
-           << dailyAppointments.size() << "\n\n";
-
-    for (const Appointment& appointment : dailyAppointments) {
-        const Patient* patient =
-            findPatientByIdUnchecked(appointment.getPatientId());
-
-        const Doctor* doctor =
-            findDoctorByIdUnchecked(appointment.getDoctorId());
-
-        report << "Приём №" << appointment.getId() << '\n';
-
-        report << "Время: "
-               << appointment.getDateTime().toDateTimeString() << '\n';
-
-        report << "Пациент: "
-               << (patient != nullptr
-                   ? patient->getFullName() : "не найден") << '\n';
-
-        report << "Врач: "
-               << (doctor != nullptr
-                   ? doctor->getFullName() : "не найден")
-               << "\n\n";
-    }
-
-    return report.str();
+    return ClinicReport::appointments(appointments, patients, doctors, date);
 }
 
-
-std::string ClinicSystem::createDoctorLoadReport(
-    const DateTime& from,
-    const DateTime& to
-) const {
+std::string ClinicSystem::createDoctorLoadReport(const DateTime& from,
+                                                 const DateTime& to) const {
     requireStaff();
-
-    if (!from.isValid() || !to.isValid()) {
-        throw ValidationException(
-            "Некорректные даты отчёта"
-        );
-    }
-
-    if (compareDates(from, to) > 0) {
-        throw ValidationException(
-            "Начальная дата позже конечной"
-        );
-    }
-
-    std::ostringstream report;
-
-    report << "ОТЧЁТ ПО ЗАГРУЗКЕ ВРАЧЕЙ\n"
-           << "Период: "
-           << from.toDateString()
-           << " - "
-           << to.toDateString()
-           << "\n\n";
-
-    for (const Doctor& doctor : doctors) {
-        int appointmentCount = 0;
-
-        for (const Appointment& appointment : appointments) {
-            if (appointment.getDoctorId() == doctor.getId() &&
-                isDateBetween(
-                    appointment.getDateTime(),
-                    from,
-                    to
-                )) {
-                ++appointmentCount;
-            }
-        }
-
-        report << doctor.getFullName()
-               << " (" << doctor.getSpecialization() << "): "
-               << appointmentCount
-               << " приём(ов)\n";
-    }
-
-    return report.str();
+    return ClinicReport::doctorLoad(doctors, appointments, from, to);
 }
 
 } // namespace clinic

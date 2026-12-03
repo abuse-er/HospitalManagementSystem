@@ -41,24 +41,6 @@ const std::string& Person::getPhone() const {
     return phone;
 }
 
-void Person::setFullName(const std::string& fullName) {
-    if (fullName.empty()) {
-        throw std::invalid_argument("ФИО не может быть пустым");
-    }
-    this->fullName = fullName;
-}
-
-void Person::setBirthDate(const DateTime& birthDate) {
-    if (!birthDate.isValid()) {
-        throw std::invalid_argument("Некорректная дата рождения");
-    }
-    this->birthDate = birthDate;
-}
-
-void Person::setPhone(const std::string& phone) {
-    this->phone = phone;
-}
-
 Patient::Patient(int id,
                  const std::string& fullName,
                  const DateTime& birthDate,
@@ -70,10 +52,6 @@ Patient::Patient(int id,
 
 const std::string& Patient::getAddress() const {
     return address;
-}
-
-void Patient::setAddress(const std::string& address) {
-    this->address = address;
 }
 
 void Patient::displayInfo() const {
@@ -95,10 +73,6 @@ Employee::Employee(int id,
 
 bool Employee::getEmploymentStatus() const {
     return employmentStatus;
-}
-
-void Employee::setEmploymentStatus(bool employmentStatus) {
-    this->employmentStatus = employmentStatus;
 }
 
 Doctor::Doctor(int id,
@@ -123,22 +97,8 @@ const std::string& Doctor::getQualification() const {
     return qualification;
 }
 
-void Doctor::setQualification(const std::string& qualification) {
-    if (qualification.empty()) {
-        throw std::invalid_argument("Квалификация не может быть пустой");
-    }
-    this->qualification = qualification;
-}
-
 const std::string& Doctor::getSpecialization() const {
     return specialization;
-}
-
-void Doctor::setSpecialization(const std::string& specialization) {
-    if (specialization.empty()) {
-        throw std::invalid_argument("Специализация не может быть пустой");
-    }
-    this->specialization = specialization;
 }
 
 void Doctor::displayInfo() const {

@@ -28,8 +28,6 @@ public:
     const DateTime& getDateTime() const { return dateTime; }
     RequestStatus getStatus() const { return status; }
     void setStatus(RequestStatus value) { status = value; }
-    void setDateTime(const DateTime& value) { dateTime = value; }
-    void setDoctorId(int value) { doctorId = value; }
 };
 
 }

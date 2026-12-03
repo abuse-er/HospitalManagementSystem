@@ -12,12 +12,11 @@ add_executable(HospitalManagementSystem
     src/domain/User.cpp
     src/domain/Appointment.cpp
         src/presentation/Menu.cpp
-        src/exceptions/AppException.h
         src/exceptions/AppException.cpp
-        src/storage/FileStorage.h
-        src/factories/PersonFactory.h
         src/factories/PersonFactory.cpp
         src/system/ClinicSystem.cpp
+        src/system/ClinicReport.cpp
+        src/security/PasswordHasher.cpp
 )
 
 target_include_directories(HospitalManagementSystem PRIVATE src)
@@ -36,3 +35,4 @@ endif()
 if(MSVC)
     target_compile_options(HospitalManagementSystem PRIVATE /utf-8)
 endif()
+

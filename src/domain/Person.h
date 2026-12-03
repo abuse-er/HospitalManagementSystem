@@ -27,10 +27,6 @@ public:
     const DateTime& getBirthDate() const;
     const std::string& getPhone() const;
 
-    void setFullName(const std::string& fullName);
-    void setBirthDate(const DateTime& birthDate);
-    void setPhone(const std::string& phone);
-
     virtual void displayInfo() const = 0;
 };
 
