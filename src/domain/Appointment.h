@@ -29,6 +29,7 @@ public:
                                     const Appointment& appointment);
     friend std::istream& operator>>(std::istream& in,
                                     Appointment& appointment);
+
 };
 
 }

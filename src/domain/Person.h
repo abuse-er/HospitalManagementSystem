@@ -2,6 +2,7 @@
 
 #include "DateTime.h"
 
+#include <iosfwd>
 #include <string>
 
 namespace clinic {
@@ -48,6 +49,8 @@ public:
     void displayInfo() const override;
 };
 
+std::ostream& operator<<(std::ostream& out, const Patient& patient);
+
 // Сотрудник поликлиники.
 class Employee : public Person {
 private:
@@ -87,5 +90,7 @@ public:
 
     void displayInfo() const override;
 };
+
+std::ostream& operator<<(std::ostream& out, const Doctor& doctor);
 
 }

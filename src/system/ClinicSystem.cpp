@@ -16,13 +16,13 @@
 #include <tuple>
 #include <utility>
 #include <iterator>
+#include <limits>
 #include <unordered_map>
 #include <unordered_set>
 
 namespace clinic {
 namespace {
 
-// Нормализация ASCII и кириллицы UTF-8 для поиска без учёта регистра.
 std::string normalizeCase(const std::string& value) {
     std::string result = value;
     for (std::size_t i = 0; i < result.size(); ++i) {
@@ -36,6 +36,17 @@ std::string normalizeCase(const std::string& value) {
         }
     }
     return result;
+}
+
+template <typename Collection>
+const typename Collection::value_type* findById(
+    const Collection& items,
+    int id
+) {
+    const auto it = std::find_if(items.begin(), items.end(), [id](const auto& item) {
+        return item.getId() == id;
+    });
+    return it == items.end() ? nullptr : &*it;
 }
 
 template <typename Collection, typename Predicate>
@@ -63,11 +74,6 @@ void sortItems(Collection& items, Comparator comparator) {
     std::sort(items.begin(), items.end(), comparator);
 }
 
-// ============================================================
-// ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
-// ============================================================
-
-// Сравнение календарных дат без учёта времени.
 int compareDates(const DateTime& left, const DateTime& right) {
     const auto leftDate = std::make_tuple(
         left.getYear(), left.getMonth(), left.getDay()
@@ -88,21 +94,6 @@ int compareDates(const DateTime& left, const DateTime& right) {
     return 0;
 }
 
-
-// Проверка диапазона дат.
-bool isDateBetween(
-    const DateTime& value,
-    const DateTime& from,
-    const DateTime& to
-) {
-    return compareDates(value, from) >= 0 &&
-           compareDates(value, to) <= 0;
-}
-
-
-// ============================================================
-// РАБОТА С ФАЙЛАМИ
-// ============================================================
 
 std::string makeFilePath(
     const std::string& directory,
@@ -373,9 +364,7 @@ ClinicSystem::ClinicSystem(const std::string& dataDirectory)
 // ВНУТРЕННИЙ ПОИСК
 // ============================================================
 
-const User* ClinicSystem::findUserByLoginUnchecked(
-    const std::string& login
-) const {
+const User* ClinicSystem::findUserByLoginUnchecked(const std::string& login) const {
     const std::string normalizedLogin = normalizeCase(login);
     const auto it = std::find_if(
         users.begin(),
@@ -389,48 +378,17 @@ const User* ClinicSystem::findUserByLoginUnchecked(
 }
 
 
-const Patient* ClinicSystem::findPatientByIdUnchecked(
-    int id
-) const {
-    const auto it = std::find_if(
-        patients.begin(),
-        patients.end(),
-        [id](const Patient& patient) {
-            return patient.getId() == id;
-        }
-    );
-
-    return it == patients.end() ? nullptr : &*it;
+const Patient* ClinicSystem::findPatientByIdUnchecked(int id) const {
+    return findById(patients, id);
 }
 
 
-const Doctor* ClinicSystem::findDoctorByIdUnchecked(
-    int id
-) const {
-    const auto it = std::find_if(
-        doctors.begin(),
-        doctors.end(),
-        [id](const Doctor& doctor) {
-            return doctor.getId() == id;
-        }
-    );
-
-    return it == doctors.end() ? nullptr : &*it;
+const Doctor* ClinicSystem::findDoctorByIdUnchecked(int id) const {
+    return findById(doctors, id);
 }
 
-
-const Appointment* ClinicSystem::findAppointmentByIdUnchecked(
-    int id
-) const {
-    const auto it = std::find_if(
-        appointments.begin(),
-        appointments.end(),
-        [id](const Appointment& appointment) {
-            return appointment.getId() == id;
-        }
-    );
-
-    return it == appointments.end() ? nullptr : &*it;
+const Appointment* ClinicSystem::findAppointmentByIdUnchecked(int id) const {
+    return findById(appointments, id);
 }
 
 
@@ -1367,13 +1325,24 @@ std::vector<Patient> ClinicSystem::searchPatientsByName(
         return result;
     }
 
-    const std::vector<Patient> available =
-        user.getRole() == Role::Doctor ? getPatientsForCurrentUser()
-        : user.getRole() == Role::Patient
-            ? (findPatientByIdUnchecked(user.getPatientId()) != nullptr
-                ? std::vector<Patient>{*findPatientByIdUnchecked(user.getPatientId())}
-                : std::vector<Patient>{})
-            : patients;
+    std::vector<Patient> available;
+    if (user.getRole() == Role::Doctor) {
+        for (const Patient& patient : patients) {
+            const bool hasAppointment = std::any_of(
+                appointments.begin(), appointments.end(),
+                [&user, &patient](const Appointment& appointment) {
+                    return appointment.getDoctorId() == user.getDoctorId() &&
+                           appointment.getPatientId() == patient.getId();
+                }
+            );
+            if (hasAppointment) available.push_back(patient);
+        }
+    } else if (user.getRole() == Role::Patient) {
+        const Patient* patient = findPatientByIdUnchecked(user.getPatientId());
+        if (patient != nullptr) available.push_back(*patient);
+    } else {
+        available = patients;
+    }
 
     return searchByName(available, query, [](const Patient& patient) -> const std::string& {
         return patient.getFullName();
@@ -1598,6 +1567,18 @@ std::vector<Doctor> ClinicSystem::searchDoctorsByName(
 
 
 
+std::vector<Doctor> ClinicSystem::getActiveDoctors() const {
+    const User& user = requireAuthenticatedUser();
+    if (user.getRole() != Role::Administrator && user.getRole() != Role::Patient)
+        throw AccessDeniedException("Просматривать список врачей могут администратор и пациент");
+
+    std::vector<Doctor> result;
+    for (const Doctor& doctor : doctors) {
+        if (doctor.getEmploymentStatus()) result.push_back(doctor);
+    }
+    return result;
+}
+
 std::vector<Doctor> ClinicSystem::getActiveDoctorsBySpecialization(const std::string& specialization) const {
     requireStaff();
     const std::string query = normalizeCase(specialization);
@@ -1725,27 +1706,64 @@ void ClinicSystem::validateAppointment(
 
 std::vector<Appointment> ClinicSystem::getAppointmentsByPatient(int patientId) const {
     const User& user = requireAuthenticatedUser();
-    if (user.getRole() != Role::Administrator &&
-        !(user.getRole() == Role::Patient && user.getPatientId() == patientId))
+    const bool isOwnPatient = user.getRole() == Role::Patient && user.getPatientId() == patientId;
+    const bool isAdministrator = user.getRole() == Role::Administrator;
+    const bool isTreatingDoctor = user.getRole() == Role::Doctor &&
+        std::any_of(appointments.begin(), appointments.end(), [&user, patientId](const Appointment& appointment) {
+            return appointment.getDoctorId() == user.getDoctorId() && appointment.getPatientId() == patientId;
+        });
+    if (!isAdministrator && !isOwnPatient && !isTreatingDoctor)
         throw AccessDeniedException("Нет доступа к записям пациента");
+
     std::vector<Appointment> result;
-    for (const auto& appointment : appointments)
-        if (appointment.getPatientId() == patientId) result.push_back(appointment);
+    for (const Appointment& appointment : appointments) {
+        if (appointment.getPatientId() == patientId &&
+            (isAdministrator || isOwnPatient || appointment.getDoctorId() == user.getDoctorId()))
+            result.push_back(appointment);
+    }
     return result;
 }
 
-void ClinicSystem::createAppointmentRequest(int requestId, int patientId, int doctorId, const DateTime& dateTime) {
+int ClinicSystem::createAppointmentRequest(int patientId, int doctorId, const DateTime& dateTime) {
     const User& user = requireAuthenticatedUser();
     if (user.getRole() != Role::Patient || user.getPatientId() != patientId)
         throw AccessDeniedException("Заявку может создать только сам пациент");
-    if (requestId <= 0 || !dateTime.isValid()) throw ValidationException("Некорректные данные заявки");
+    if (!dateTime.isValid()) throw ValidationException("Некорректные данные заявки");
     if (findPatientByIdUnchecked(patientId) == nullptr) throw NotFoundException("Пациент не найден");
     const Doctor* doctor = findDoctorByIdUnchecked(doctorId);
     if (!doctor || !doctor->getEmploymentStatus()) throw NotFoundException("Активный врач не найден");
-    if (std::any_of(appointmentRequests.begin(), appointmentRequests.end(), [requestId](const auto& r){ return r.getId() == requestId; }))
-        throw ConflictException("Заявка с таким ID уже существует");
+
+    const bool slotIsOccupied = std::any_of(
+        appointments.begin(), appointments.end(),
+        [patientId, doctorId, &dateTime](const Appointment& appointment) {
+            return appointment.getDateTime() == dateTime &&
+                   (appointment.getDoctorId() == doctorId || appointment.getPatientId() == patientId);
+        }
+    );
+    if (slotIsOccupied) throw ConflictException("Врач или пациент уже занят в это время");
+
+    const bool duplicatePendingRequest = std::any_of(
+        appointmentRequests.begin(), appointmentRequests.end(),
+        [patientId, doctorId, &dateTime](const AppointmentRequest& request) {
+            return request.getStatus() == RequestStatus::Pending &&
+                   request.getPatientId() == patientId && request.getDoctorId() == doctorId &&
+                   request.getDateTime() == dateTime;
+        }
+    );
+    if (duplicatePendingRequest) throw ConflictException("Такая заявка уже ожидает подтверждения");
+
+    int requestId = 1;
+    for (const AppointmentRequest& request : appointmentRequests) {
+        if (request.getId() >= requestId) {
+            if (request.getId() == std::numeric_limits<int>::max())
+                throw ConflictException("Достигнут предел количества заявок");
+            requestId = request.getId() + 1;
+        }
+    }
+
     appointmentRequests.emplace_back(requestId, patientId, doctorId, dateTime);
     try { saveAppointmentRequests(); } catch (...) { appointmentRequests.pop_back(); throw; }
+    return requestId;
 }
 
 std::vector<AppointmentRequest> ClinicSystem::getAppointmentRequestsForPatient(int patientId) const {
@@ -1764,16 +1782,24 @@ std::vector<AppointmentRequest> ClinicSystem::getPendingAppointmentRequests() co
     return result;
 }
 
-void ClinicSystem::approveAppointmentRequest(int requestId, int appointmentId) {
+void ClinicSystem::approveAppointmentRequest(int requestId) {
     requireAdministrator();
     auto it = std::find_if(appointmentRequests.begin(), appointmentRequests.end(),
         [requestId](const AppointmentRequest& request) { return request.getId() == requestId; });
     if (it == appointmentRequests.end()) throw NotFoundException("Заявка не найдена");
     if (it->getStatus() != RequestStatus::Pending) throw ConflictException("Заявка уже обработана");
 
+    int appointmentId = 1;
+    for (const Appointment& existing : appointments) {
+        if (existing.getId() >= appointmentId) {
+            if (existing.getId() == std::numeric_limits<int>::max())
+                throw ConflictException("Достигнут предел количества приёмов");
+            appointmentId = existing.getId() + 1;
+        }
+    }
+
     Appointment appointment(appointmentId, it->getPatientId(), it->getDoctorId(), it->getDateTime());
     validateAppointment(appointment);
-    if (findAppointmentByIdUnchecked(appointmentId)) throw ConflictException("Приём с таким ID уже существует");
 
     const std::size_t oldCount = appointments.size();
     appointments.push_back(appointment);
@@ -1935,11 +1961,10 @@ void ClinicSystem::printAppointment(std::ostream& output,
     const Patient* patient = findPatientByIdUnchecked(storedAppointment->getPatientId());
     const Doctor* doctor = findDoctorByIdUnchecked(storedAppointment->getDoctorId());
 
-    output << "Приём №" << storedAppointment->getId() << '\n'
-           << "Дата и время: " << storedAppointment->getDateTime().toDateTimeString() << '\n'
-           << "Пациент: " << (patient != nullptr ? patient->getFullName() : "не найден") << '\n'
-           << "Врач: " << (doctor != nullptr ? doctor->getFullName() : "не найден") << '\n'
-           << "------------------------------\n";
+    output << std::left << std::setw(5) << storedAppointment->getId() << " | "
+           << std::setw(22) << (patient != nullptr ? patient->getFullName() : "не найден") << " | "
+           << std::setw(22) << (doctor != nullptr ? doctor->getFullName() : "не найден") << " | "
+           << storedAppointment->getDateTime().toDateTimeString() << '\n';
 }
 
 
@@ -1971,9 +1996,7 @@ std::vector<Appointment> ClinicSystem::getAppointmentsByDoctor(
 }
 
 
-std::vector<Appointment> ClinicSystem::getAppointmentsByDate(
-    const DateTime& date
-) const {
+std::vector<Appointment> ClinicSystem::getAppointmentsByDate(const DateTime& date) const {
     requireStaff();
 
     std::vector<Appointment> result;
@@ -1993,9 +2016,7 @@ void ClinicSystem::sortAppointmentsByDateTime() {
 
     std::vector<Appointment> previous = appointments;
 
-    std::sort(
-        appointments.begin(),
-        appointments.end(),
+    std::sort( appointments.begin(), appointments.end(),
         [](const Appointment& left, const Appointment& right) {
             if (left.getDateTime() == right.getDateTime()) {
                 return left.getId() < right.getId();

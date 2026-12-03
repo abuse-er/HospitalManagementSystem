@@ -91,7 +91,7 @@ std::string readConfirmedPassword(const std::string& label) {
 }
 
 std::string readMasked(const std::string& prompt) {
-    std::cout << prompt;
+    std::cout << prompt << std::flush;
     std::string value;
 #ifdef _WIN32
     for (;;) {

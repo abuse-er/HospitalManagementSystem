@@ -1,6 +1,9 @@
 #include "Person.h"
+#include "TableFormat.h"
 
+#include <iomanip>
 #include <iostream>
+#include <ostream>
 #include <stdexcept>
 #include <utility>
 
@@ -55,11 +58,16 @@ const std::string& Patient::getAddress() const {
 }
 
 void Patient::displayInfo() const {
-    std::cout << "Пациент №" << getId() << '\n'
-              << "ФИО: " << getFullName() << '\n'
-              << "Дата рождения: " << getBirthDate().toDateString() << '\n'
-              << "Телефон: " << getPhone() << '\n'
-              << "Адрес: " << address << '\n';
+    std::cout << *this << '\n';
+}
+
+std::ostream& operator<<(std::ostream& out, const Patient& patient) {
+    writeTableCell(out, patient.getId(), 5); out << " | ";
+    writeTableCell(out, patient.getFullName(), 26); out << " | ";
+    writeTableCell(out, patient.getBirthDate().toDateString(), 13); out << " | ";
+    writeTableCell(out, patient.getPhone(), 16); out << " | ";
+    out << patient.getAddress();
+    return out;
 }
 
 Employee::Employee(int id,
@@ -102,13 +110,18 @@ const std::string& Doctor::getSpecialization() const {
 }
 
 void Doctor::displayInfo() const {
-    std::cout << "Врач №" << getId() << '\n'
-              << "ФИО: " << getFullName() << '\n'
-              << "Дата рождения: " << getBirthDate().toDateString() << '\n'
-              << "Телефон: " << getPhone() << '\n'
-              << "Статус: " << (getEmploymentStatus() ? "работает" : "не работает") << '\n'
-              << "Квалификация: " << getQualification() << '\n'
-              << "Специализация: " << specialization << '\n';
+    std::cout << *this << '\n';
+}
+
+std::ostream& operator<<(std::ostream& out, const Doctor& doctor) {
+    writeTableCell(out, doctor.getId(), 5); out << " | ";
+    writeTableCell(out, doctor.getFullName(), 26); out << " | ";
+    writeTableCell(out, doctor.getBirthDate().toDateString(), 13); out << " | ";
+    writeTableCell(out, doctor.getPhone(), 16); out << " | ";
+    writeTableCell(out, doctor.getEmploymentStatus() ? "работает" : "не работает", 14); out << " | ";
+    writeTableCell(out, doctor.getQualification(), 20); out << " | ";
+    out << doctor.getSpecialization();
+    return out;
 }
 
 }

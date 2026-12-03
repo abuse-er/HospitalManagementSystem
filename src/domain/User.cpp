@@ -1,5 +1,7 @@
 #include "User.h"
 
+#include <iomanip>
+#include <ostream>
 #include <stdexcept>
 
 namespace clinic {
@@ -73,6 +75,21 @@ void User::setPasswordHash(const std::string& passwordHash) {
         throw std::invalid_argument("Хеш пароля не может быть пустым");
     }
     this->passwordHash = passwordHash;
+}
+
+std::ostream& operator<<(std::ostream& out, const User& user) {
+    const char* role = "Неизвестно";
+    switch (user.role) {
+        case Role::Administrator: role = "Администратор"; break;
+        case Role::Doctor: role = "Врач"; break;
+        case Role::Patient: role = "Пациент"; break;
+    }
+
+    out << std::left << std::setw(24) << user.login << " | "
+        << std::setw(16) << role;
+    if (user.role == Role::Doctor) out << " | " << user.doctorId;
+    else if (user.role == Role::Patient) out << " | " << user.patientId;
+    return out;
 }
 
 }

@@ -2,6 +2,7 @@
 
 #include "../enums/Role.h"
 
+#include <iosfwd>
 #include <string>
 
 namespace clinic {
@@ -30,6 +31,8 @@ public:
     int getPatientId() const;
 
     void setPasswordHash(const std::string& passwordHash);
+
+    friend std::ostream& operator<<(std::ostream& out, const User& user);
 };
 
 }

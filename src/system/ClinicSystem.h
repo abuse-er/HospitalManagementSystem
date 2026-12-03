@@ -184,10 +184,10 @@ public:
         int doctorId
     ) const;
     std::vector<Appointment> getAppointmentsByPatient(int patientId) const;
-    void createAppointmentRequest(int requestId, int patientId, int doctorId, const DateTime& dateTime);
+    int createAppointmentRequest(int patientId, int doctorId, const DateTime& dateTime);
     std::vector<AppointmentRequest> getAppointmentRequestsForPatient(int patientId) const;
     std::vector<AppointmentRequest> getPendingAppointmentRequests() const;
-    void approveAppointmentRequest(int requestId, int appointmentId);
+    void approveAppointmentRequest(int requestId);
     void rejectAppointmentRequest(int requestId);
 
     std::vector<Appointment> getAppointmentsByDate(

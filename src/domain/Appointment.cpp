@@ -1,5 +1,7 @@
 #include "Appointment.h"
+#include "TableFormat.h"
 
+#include <iomanip>
 #include <istream>
 #include <ostream>
 #include <stdexcept>
@@ -46,10 +48,10 @@ const DateTime& Appointment::getDateTime() const {
 
 std::ostream& operator<<(std::ostream& out,
                          const Appointment& appointment) {
-    out << appointment.id << ' '
-        << appointment.patientId << ' '
-        << appointment.doctorId << ' '
-        << appointment.dateTime;
+    writeTableCell(out, appointment.id, 5); out << " | ";
+    writeTableCell(out, appointment.patientId, 10); out << " | ";
+    writeTableCell(out, appointment.doctorId, 10); out << " | ";
+    out << appointment.dateTime.toDateTimeString();
     return out;
 }
 

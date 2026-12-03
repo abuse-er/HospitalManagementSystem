@@ -2,6 +2,8 @@
 
 #include "DateTime.h"
 
+#include <iosfwd>
+
 namespace clinic {
 
 enum class RequestStatus { Pending = 0, Approved = 1, Rejected = 2 };
@@ -28,6 +30,8 @@ public:
     const DateTime& getDateTime() const { return dateTime; }
     RequestStatus getStatus() const { return status; }
     void setStatus(RequestStatus value) { status = value; }
+
+    friend std::ostream& operator<<(std::ostream& out, const AppointmentRequest& request);
 };
 
 }
