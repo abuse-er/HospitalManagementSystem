@@ -15,8 +15,17 @@ add_executable(HospitalManagementSystem
         src/exceptions/AppException.cpp
         src/factories/PersonFactory.cpp
         src/system/ClinicSystem.cpp
+        src/system/ClinicSystemStorage.cpp
+        src/system/ClinicSystemCollections.cpp
+        src/system/ClinicSystemReports.cpp
+        src/system/StringUtils.cpp
+        src/system/ClinicSystemAuth.cpp
+        src/system/ClinicSystemPatients.cpp
+        src/system/ClinicSystemDoctors.cpp
+        src/system/ClinicSystemAppointments.cpp
         src/system/ClinicReport.cpp
         src/security/PasswordHasher.cpp
+        src/domain/AppointmentRequest.cpp
 )
 
 target_include_directories(HospitalManagementSystem PRIVATE src)

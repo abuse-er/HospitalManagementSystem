@@ -37,7 +37,7 @@ std::string readAvailableLogin(const clinic::ClinicSystem& system) {
     for (;;) {
         const std::string login = readRequiredLine("Логин: ");
         if (system.isLoginAvailable(login)) return login;
-        std::cout << "Ошибка: такой логин уже зарегистрирован. Выберите другой.\n";
+        std::cout << "Ошибка: используйте английские буквы, цифры, _ или -; также логин может быть занят.\n";
     }
 }
 
