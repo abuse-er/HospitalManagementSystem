@@ -27,11 +27,26 @@ add_executable(HospitalManagementSystem
         src/domain/AppointmentRequest.cpp
 )
 
-target_include_directories(HospitalManagementSystem PRIVATE src)
-if(WIN32)
-    target_link_libraries(HospitalManagementSystem PRIVATE bcrypt)
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+    pkg_check_modules(SODIUM QUIET IMPORTED_TARGET libsodium)
 endif()
 
+if(TARGET PkgConfig::SODIUM)
+    set(SODIUM_TARGET PkgConfig::SODIUM)
+else()
+    find_path(SODIUM_INCLUDE_DIR sodium.h REQUIRED)
+    find_library(SODIUM_LIBRARY NAMES sodium libsodium REQUIRED)
+    add_library(Sodium::Sodium UNKNOWN IMPORTED)
+    set_target_properties(Sodium::Sodium PROPERTIES
+        IMPORTED_LOCATION "${SODIUM_LIBRARY}"
+        INTERFACE_INCLUDE_DIRECTORIES "${SODIUM_INCLUDE_DIR}"
+    )
+    set(SODIUM_TARGET Sodium::Sodium)
+endif()
+
+target_include_directories(HospitalManagementSystem PRIVATE src)
+target_link_libraries(HospitalManagementSystem PRIVATE ${SODIUM_TARGET})
 if(MINGW)
     target_link_options(HospitalManagementSystem PRIVATE
         -static
