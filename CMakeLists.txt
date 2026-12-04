@@ -14,7 +14,6 @@ add_executable(HospitalManagementSystem
         src/presentation/Menu.cpp
         src/exceptions/AppException.cpp
         src/factories/PersonFactory.cpp
-        src/system/ClinicSystem.cpp
         src/system/ClinicSystemStorage.cpp
         src/system/ClinicSystemCollections.cpp
         src/system/ClinicSystemReports.cpp
